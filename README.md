@@ -1,5 +1,11 @@
 # <sub><img src="https://raw.githubusercontent.com/marq24/ha-tibber-pulse-local/main/custom_components/tibber_local/brand/icon48.png" style="align:bottom;"></sub> Tibber Pulse IR LOCAL 
 
+> [!NOTE]
+> **tibber_local_enhanced** - this is a fork of [marq24/ha-tibber-pulse-local](https://github.com/marq24/ha-tibber-pulse-local) with local changes (all code marked `# LOCAL PATCH`):
+> - **Plausibility guard** for SML and plaintext packages: each package is checked on the import total (OBIS 1.8.0). It is discarded completely (the last valid values stay) if 1.8.0 is missing, decreased, jumps implausibly (> 50 kW avg + 50 Wh) or is 0 at startup. Self-heal: after 900 s of consistent rejected values they become the new baseline (meter swap). Mode 10 (ambient JSON) is not guarded, since its `kwh` is a delta, not a meter total.
+> - **New entities**: binary sensor `data_reliable` (OK/NOK, never unavailable - e.g. for a zero-export controller), diagnostic sensors `guard_rejected_packages` and `guard_last_reason`.
+> - Version scheme: upstream version + `.N` (e.g. `2026.12.7.1`).
+
 If you like to access the data of your Tibber Pulse IR directly (instead of the detour through the cloud), then there is a simple approach to read the data directly from the Tibber Pulse Bridge. There are alternative solutions via an additional MQTT - but why should the data go through such a proxy if it can be read directly.
 
 This integration will work __only__ with the __IR__ Version of the Tibber Pulse. There are other versions: P1, HAN or KM (sold in countries like Sweden, Norway or the Netherlands) that __are not compatible__ with this integration. If you are not sure what Tibber Pulse version you have, just check if you have an additional 'Bridge' device – which is basically an additional thing that you have to plug into a power outlet (see the picture below).

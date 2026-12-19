@@ -554,8 +554,8 @@ class TibberLocalBridge:
         return to_wh - from_wh <= GUARD_MAX_POWER_W * elapsed / 3600 + GUARD_SLACK_WH
 
     def _guard_accept(self, new_values: dict) -> bool:
-        """Checks if 'new_values' may be taken over as the current OBIS data - not if the package looks corrupted.
-        Returns True if the package was accepted, False if it was discarded."""
+        """Decides whether 'new_values' may become the current OBIS data (False = package looks corrupted and is discarded).
+        Only updates the guard state - the caller (_finalize_sml_list) takes over the values."""
         now = time_module.time()
         new_wh = self._guard_import_wh(new_values)
         last_wh = self._guard_last_import_wh
@@ -697,14 +697,17 @@ class TibberLocalBridge:
 
         return False
 
-    async def _finalize_sml_list(self, a_sml_list:list[SmlListEntry], guard: bool = False) -> bool:
-        """LOCAL PATCH - returns False if the package was discarded by the plausibility guard."""
+    async def _finalize_sml_list(self, a_sml_list:list[SmlListEntry], guard: bool = True) -> bool:
+        """LOCAL PATCH - returns False if the package was discarded by the plausibility guard.
+        'guard' defaults to True, so that any (future) read path is guarded unless it explicitly opts out."""
         if len(a_sml_list) > 0:
-            if guard and not self._guard_accept({entry.obis: entry for entry in a_sml_list}):
-                return False
-            self._obis_values = {}
-            new_ts = time_module.time()
             async with self._DATA_TRACKER_lock:
+                # LOCAL PATCH - check + takeover under the same lock, so that two packages can never interleave
+                # (otherwise an older package could be taken over after a newer one -> import total steps backwards)
+                if guard and not self._guard_accept({entry.obis: entry for entry in a_sml_list}):
+                    return False
+                self._obis_values = {}
+                new_ts = time_module.time()
                 for entry in a_sml_list:
                     self._obis_values[entry.obis] = entry
                     # we keep track of the last read value for this OBIS code, so we can detect
@@ -793,7 +796,7 @@ class TibberLocalBridge:
                         _LOGGER.info(f"mode_99_read_plaintext(): {type(e).__name__} - {e}")
 
             # LOCAL PATCH - only take over the package if it passes the plausibility guard
-            if not await self._finalize_sml_list(temp_obis_values, guard=True):
+            if not await self._finalize_sml_list(temp_obis_values):
                 await self._check_for_retry_read(mode=MODE_99_PLAINTEXT, retry_count=retry_count)
 
         except Exception as exc:
@@ -832,7 +835,9 @@ class TibberLocalBridge:
         else:
             _LOGGER.debug(f"mode_10_read_json_impressions_ambient(): unexpected payload: {data}")
 
-        await self._finalize_sml_list(temp_obis_values)
+        # LOCAL PATCH - explicitly unguarded: in this mode 1.8.0 is built from 'kwh', which is a per-impression
+        # delta and not a meter total - the plausibility guard would reject (almost) every package
+        await self._finalize_sml_list(temp_obis_values, guard=False)
 
     async def mode_03_read_sml(self, payload: bytes, retry_count: int, log_payload: bool):
         # for whatever reason, the data that can be read from the TibberPulse Webserver is
@@ -887,7 +892,7 @@ class TibberLocalBridge:
                 # if we have a list of SML entries, we can process them
                 if sml_list is not None:
                     # LOCAL PATCH - only take over the package if it passes the plausibility guard
-                    if not await self._finalize_sml_list(sml_list, guard=True):
+                    if not await self._finalize_sml_list(sml_list):
                         await self._check_for_retry_read(mode=MODE_3_SML_1_04, retry_count=retry_count)
 
         except (CrcError, BaseException) as exc:

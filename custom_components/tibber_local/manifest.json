@@ -4,10 +4,10 @@
   "codeowners": ["@marq24"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/marq24/ha-tibber-pulse-local/blob/master/README.md",
+  "documentation": "http://192.168.178.175:3000/tim/tibber_local_enhanced/src/branch/main/README.md",
   "integration_type": "device",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/marq24/ha-tibber-pulse-local/issues",
+  "issue_tracker": "http://192.168.178.175:3000/tim/tibber_local_enhanced/issues",
   "requirements": ["smllib>=1.7"],
-  "version": "2026.12.7"
+  "version": "2026.12.7.1"
 }
