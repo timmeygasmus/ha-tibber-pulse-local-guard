@@ -59,6 +59,9 @@ ENUM_IMPLEMENTATIONS: Final = [MODE_3_SML_1_04, MODE_10_ImpressionsAmbient, MODE
 
 OBIS_DATA_KEY: Final = "obis_data"
 METRICS_KEY: Final = "metrics"
+# LOCAL PATCH - plausibility guard diagnostics
+GUARD_KEY: Final = "guard"
+GUARD_REASONS: Final = ["none", "decrease", "missing", "jump", "zero_at_start"]
 NODES_KEY: Final = "nodes"
 
 UNKNOWN_SERIAL: Final = "UNKNOWN_SERIAL"
@@ -683,6 +686,24 @@ SENSOR_TYPES = [
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC
     ),
+    # LOCAL PATCH - plausibility guard diagnostics (counter resets on HA restart - TOTAL_INCREASING handles that)
+    ExtSensorEntityDescription.from_tag(
+        tag=SensorTag(key="guard_rejected_packages", section=GUARD_KEY),
+        name="guard_rejected_packages",
+        suggested_display_precision=0,
+        icon="mdi:package-variant-remove",
+        device_class=None,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC
+    ),
+    ExtSensorEntityDescription.from_tag(
+        tag=SensorTag(key="guard_last_reason", section=GUARD_KEY),
+        name="guard_last_reason",
+        icon="mdi:package-variant-closed-remove",
+        device_class=SensorDeviceClass.ENUM,
+        options=GUARD_REASONS,
+        entity_category=EntityCategory.DIAGNOSTIC
+    ),
 
     ExtSensorEntityDescription.from_tag(
         tag=SensorTag(key=BATTERY_LEVEL_ESTIMATED, section=METRICS_KEY),
@@ -750,6 +771,14 @@ SENSOR_TYPES = [
 ]
 
 BINARY_SENSOR_TYPES = [
+    # LOCAL PATCH - OK/NOK signal of the plausibility guard
+    ExtBinarySensorEntityDescription.from_tag(
+        tag=SensorTag(key="data_reliable", section=GUARD_KEY),
+        name="data_reliable",
+        icon="mdi:check-network-outline",
+        icon_off="mdi:alert-network-outline",
+        entity_category=EntityCategory.DIAGNOSTIC
+    ),
     ExtBinarySensorEntityDescription.from_tag(
         tag=SensorTag(key="available", section=NODES_KEY),
         name="available",

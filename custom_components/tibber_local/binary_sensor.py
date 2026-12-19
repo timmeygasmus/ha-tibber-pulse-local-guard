@@ -1,10 +1,12 @@
 import logging
+from datetime import timedelta
 from typing import Literal
 
 from homeassistant.components.binary_sensor import BinarySensorEntity, BinarySensorEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, STATE_ON, STATE_OFF
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import slugify
 
 from . import TibberLocalDataUpdateCoordinator, TibberLocalEntity
@@ -14,7 +16,9 @@ from .const import (
     OBIS_DATA_KEY,
     NODES_KEY,
     METRICS_KEY,
+    GUARD_KEY,
 )
+from .tibber_client import GUARD_OK_HOLD_S, GUARD_OK_STALE_S
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +35,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry, asyn
             continue
 
         should_add = False
+        if description.tag.section == GUARD_KEY:
+            # LOCAL PATCH - always available
+            entities.append(TibberLocalDataReliableBinarySensor(coordinator, description))
+            continue
         if description.tag.section == NODES_KEY:
             should_add = bool(nodes_values)
         elif description.tag.section == METRICS_KEY:
@@ -89,3 +97,50 @@ class TibberLocalBinarySensor(TibberLocalEntity, BinarySensorEntity):
             return self._attr_icon_off
         else:
             return self._attr_icon
+
+
+# LOCAL PATCH - OK/NOK signal for consumers like a zero-export controller.
+# on  = the current values come from a recent package that passed the plausibility guard
+# off = no data yet / no valid package for GUARD_OK_STALE_S / a package was discarded within GUARD_OK_HOLD_S
+# While 'off', the power sensors still show the LAST VALID values (frozen) - do not regulate on them.
+class TibberLocalDataReliableBinarySensor(TibberLocalBinarySensor):
+    def __init__(self, coordinator: TibberLocalDataUpdateCoordinator, description: BinarySensorEntityDescription):
+        super().__init__(coordinator=coordinator, description=description)
+        self._last_status: tuple[bool, str] | None = None
+        # with polling the packages arrive only every scan interval - do not report 'stale' in between
+        self._stale_s = GUARD_OK_STALE_S
+        if not getattr(coordinator, "_use_websocket_in_config", True):
+            interval = getattr(coordinator, "_integration_update_interval_in_seconds", 0) or 0
+            self._stale_s = max(GUARD_OK_STALE_S, 2.5 * float(interval))
+
+    def _status(self) -> tuple[bool, str]:
+        try:
+            return self.coordinator.bridge.guard_status(stale_s=self._stale_s)
+        except Exception as exc:
+            _LOGGER.debug(f"data_reliable: could not evaluate guard status - {type(exc).__name__} {exc}")
+            return False, "no_data"
+
+    @property
+    def available(self) -> bool:
+        # never 'unavailable': if the integration has problems the signal must be a clear 'off' (fail-safe)
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self._status()[0]
+
+    @property
+    def extra_state_attributes(self):
+        return {"reason": self._status()[1], "hold_s": GUARD_OK_HOLD_S, "stale_s": self._stale_s}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # re-evaluate every second - also when no package arrives at all (otherwise 'stale' would never show up)
+        self.async_on_remove(async_track_time_interval(self.hass, self._async_tick, timedelta(seconds=1)))
+
+    @callback
+    def _async_tick(self, _now) -> None:
+        status = self._status()
+        if status != self._last_status:
+            self._last_status = status
+            self.async_write_ha_state()

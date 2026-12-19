@@ -164,6 +164,8 @@
       "hub_meter_reading_count_recv": {"name": "Counter: Hub messages received"},
       "hub_meter_corrupt_reading_count_recv": {"name": "Counter: Hub corrupted readings received"},
       "hub_compression_error_readings_count": {"name": "Counter: Hub compression errors"},
+      "guard_rejected_packages": {"name": "Discarded packages"},
+      "guard_last_reason": {"name": "Last discard reason", "state": {"none": "None", "decrease": "Meter total decreased", "missing": "Meter total missing", "jump": "Implausible jump", "zero_at_start": "Zero at startup"}},
 
       "battery_estimated": {"name": "Node Battery level (estimated)"},
       "last_seen_ms": {"name": "Node last seen"},
@@ -173,6 +175,7 @@
       "lqi": {"name": "Node Link Quality Indicator (LQI)"}
     },
     "binary_sensor": {
+      "data_reliable": {"name": "Readings reliable", "state": {"on": "OK", "off": "NOK"}},
       "available": {"name": "Node Status",
                     "state": {
                       "on": "Connected",

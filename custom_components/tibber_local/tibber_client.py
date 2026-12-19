@@ -4,6 +4,7 @@ import logging
 import random
 import re
 import time
+from numbers import Number
 import base64
 from asyncio import CancelledError
 from typing import Final
@@ -40,6 +41,22 @@ MAX_RETRY_DELAY: Final = 10 #1.2
 # 'UNITS' maps the sml unit-code to its name - here we need the opposite direction [some names are used by
 # multiple codes - like 'm³' - so we build it reversed: the first (lowest) code wins, as it did before]
 UNIT_CODE_BY_NAME: Final = {a_name: a_code for a_code, a_name in reversed(UNITS.items())}
+
+# LOCAL PATCH - plausibility guard (v3) against corrupted packages
+# The bridge sometimes delivers corrupted packages (import total 1.8.0 missing, stale/lower, or with a wrong scaler,
+# e.g. 1000x too small). Since the sensor is TOTAL_INCREASING, HA treats every decrease as a meter reset, which wrecks
+# the long-term statistics. A package that fails the check is discarded COMPLETELY (all OBIS values incl. power),
+# the previous values stay active until the next valid package arrives.
+GUARD_OBIS_IMPORT_TOTAL: Final = "0100010800ff"
+GUARD_MAX_POWER_W: Final = 50_000           # max plausible average import power between two accepted packages
+GUARD_SLACK_WH: Final = 50                  # tolerance for rounding/jitter
+# self-heal: only if NO package passed the guard for this long AND the rejected packages are consistent among
+# themselves (steadily increasing, plausible rate) do they become the new baseline (meter replaced/reset).
+# Corrupted packages come in bursts of < 1 min, so they never qualify.
+GUARD_REBASE_AFTER_S: Final = 900
+# LOCAL PATCH - 'data_reliable' OK/NOK sensor (e.g. for a zero-export controller)
+GUARD_OK_HOLD_S: Final = 30     # NOK for this long after the last discarded package (hysteresis)
+GUARD_OK_STALE_S: Final = 15    # NOK if no valid package was accepted for this long
 
 def gen_log_list(obis_values:dict)-> list:
     a_list = []
@@ -223,6 +240,17 @@ class TibberLocalBridge:
         self._obis_values = {}
         #self._obis_values_by_short = {}
 
+        # LOCAL PATCH - plausibility guard state
+        self._guard_last_import_wh: float | None = None
+        self._guard_last_accept_ts: float = 0
+        self._guard_consecutive_rejects: int = 0
+        self._guard_total_rejects: int = 0
+        self._guard_last_reason: str = "none"
+        self._guard_cand_wh: float | None = None
+        self._guard_cand_first_ts: float = 0
+        self._guard_cand_last_ts: float = 0
+        self._guard_last_reject_ts: float = 0
+
         self._fallback_usage_counter = 0
         self._use_fallback_by_default = False
         if com_mode == MODE_3_SML_1_04:
@@ -392,6 +420,95 @@ class TibberLocalBridge:
         except Exception as exc:
             _LOGGER.warning(f"detect_com_mode_from_node_param27(): access to bridge failed with OUTER exception: {type(exc).__name__} - {exc}", stack_info=True)
 
+    # LOCAL PATCH - plausibility guard
+    @staticmethod
+    def _guard_import_wh(values: dict) -> float | None:
+        entry = values.get(GUARD_OBIS_IMPORT_TOTAL)
+        if entry is None or not isinstance(getattr(entry, "value", None), Number):
+            return None
+        scaler = getattr(entry, "scaler", None)
+        try:
+            return float(entry.value) * 10 ** int(scaler) if scaler is not None else float(entry.value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _guard_plausible_step(from_wh: float, from_ts: float, to_wh: float, to_ts: float) -> bool:
+        if to_wh < from_wh:
+            return False
+        elapsed = max(to_ts - from_ts, 1.0)
+        return to_wh - from_wh <= GUARD_MAX_POWER_W * elapsed / 3600 + GUARD_SLACK_WH
+
+    def _accept_new_obis_values(self, new_values: dict) -> bool:
+        """Takes over 'new_values' as the current OBIS data - unless the package looks corrupted.
+        Returns True if the package was accepted, False if it was discarded."""
+        now = time.time()
+        new_wh = self._guard_import_wh(new_values)
+        last_wh = self._guard_last_import_wh
+        reason = None
+        category = None
+
+        if last_wh is None:
+            # no baseline yet (startup) - a total of 0 is exactly the corruption pattern we are guarding against
+            if new_wh is not None and new_wh <= 0:
+                reason = f"import total is {new_wh} Wh without a previous value"
+                category = "zero_at_start"
+        elif new_wh is None:
+            reason = "import total (1.8.0) missing - incomplete package"
+            category = "missing"
+        elif new_wh < last_wh:
+            reason = f"import total decreased {last_wh} Wh -> {new_wh} Wh"
+            category = "decrease"
+        elif not self._guard_plausible_step(last_wh, self._guard_last_accept_ts, new_wh, now):
+            reason = f"import total jumped {last_wh} Wh -> {new_wh} Wh within {max(now - self._guard_last_accept_ts, 1.0):.0f}s"
+            category = "jump"
+
+        if reason is not None:
+            self._guard_consecutive_rejects += 1
+            self._guard_total_rejects += 1
+            self._guard_last_reason = category
+            self._guard_last_reject_ts = now
+
+            # track the rejected values as a possible new baseline - but only while they are consistent among themselves
+            if new_wh is not None and new_wh > 0:
+                if self._guard_cand_wh is not None and self._guard_plausible_step(self._guard_cand_wh, self._guard_cand_last_ts, new_wh, now):
+                    self._guard_cand_wh = new_wh
+                    self._guard_cand_last_ts = now
+                else:
+                    self._guard_cand_wh = new_wh
+                    self._guard_cand_first_ts = now
+                    self._guard_cand_last_ts = now
+
+            rebase = (category in ("decrease", "jump")
+                      and self._guard_cand_wh == new_wh
+                      and now - self._guard_cand_first_ts >= GUARD_REBASE_AFTER_S)
+            if not rebase:
+                _LOGGER.warning(f"plausibility guard v3: discarding complete package - {reason} "
+                                f"[in a row: {self._guard_consecutive_rejects}, total: {self._guard_total_rejects}]")
+                return False
+            _LOGGER.warning(f"plausibility guard v3: no valid package for {now - self._guard_cand_first_ts:.0f}s but the rejected "
+                            f"ones are consistent ({reason}) - accepting {new_wh} Wh as new baseline (meter replaced/reset?)")
+
+        self._obis_values = new_values
+        if new_wh is not None:
+            # never drop the baseline - a package without 1.8.0 can only be accepted while there is no baseline yet
+            self._guard_last_import_wh = new_wh
+            self._guard_last_accept_ts = now
+        self._guard_consecutive_rejects = 0
+        self._guard_cand_wh = None
+        return True
+
+    def guard_status(self, stale_s: float = GUARD_OK_STALE_S, hold_s: float = GUARD_OK_HOLD_S) -> tuple[bool, str]:
+        """LOCAL PATCH - are the current values trustworthy? Returns (ok, reason)."""
+        if self._guard_last_import_wh is None:
+            return False, "no_data"
+        now = time.time()
+        if now - self._guard_last_accept_ts > stale_s:
+            return False, "stale"
+        if now - self._guard_last_reject_ts < hold_s:
+            return False, "recent_reject"
+        return True, "ok"
+
     async def update(self):
         await self.read_tibber_local(mode=self._com_mode, retry_count=0)
         await self.updated_tibber_nodes_if_needed()
@@ -510,11 +627,12 @@ class TibberLocalBridge:
                         _LOGGER.info(f"mode_99_read_plaintext(): {type(e).__name__} - {e}")
 
             if len(temp_obis_values) > 0:
-                self._obis_values = {}
-                #self._obis_values_by_short = {}
+                # LOCAL PATCH - only take over the package if it passes the plausibility guard
+                new_obis_values = {}
                 for entry in temp_obis_values:
-                    self._obis_values[entry.obis] = entry
-                    #self._obis_values_by_short[entry.obis.obis_short] = entry
+                    new_obis_values[entry.obis] = entry
+                if not self._accept_new_obis_values(new_obis_values):
+                    await self._check_for_retry_read(mode=MODE_99_PLAINTEXT, retry_count=retry_count)
 
         except Exception as exc:
             if not self.ignore_parse_errors:
@@ -607,10 +725,12 @@ class TibberLocalBridge:
 
                 # if we have a list of SML entries, we can process them
                 if sml_list is not None and len(sml_list) > 0:
-                    self._obis_values = {}
+                    # LOCAL PATCH - only take over the package if it passes the plausibility guard
+                    new_obis_values = {}
                     for entry in sml_list:
-                        self._obis_values[entry.obis] = entry
-                        #self._obis_values_by_short[entry.obis.obis_short] = entry
+                        new_obis_values[entry.obis] = entry
+                    if not self._accept_new_obis_values(new_obis_values):
+                        await self._check_for_retry_read(mode=MODE_3_SML_1_04, retry_count=retry_count)
 
         except (CrcError, BaseException) as exc:
             if not self.ignore_parse_errors:
