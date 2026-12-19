@@ -214,6 +214,8 @@
       "hub_meter_reading_count_recv": {"name":  "Zähler: Hub Messungen empfangen"},
       "hub_meter_corrupt_reading_count_recv": {"name":  "Zähler: Hub ungültige Messungen"},
       "hub_compression_error_readings_count": {"name":  "Zähler: Hub Kompressionsfehler"},
+      "guard_rejected_packages": {"name":  "Verworfene Pakete"},
+      "guard_last_reason": {"name":  "Letzter Verwerfungsgrund", "state": {"none": "Keiner", "decrease": "Zählerstand gesunken", "missing": "Zählerstand fehlt", "jump": "Unplausibler Sprung", "zero_at_start": "Null beim Start"}},
 
       "battery_estimated": {"name": "Node Batteriestand (geschätzt)"},
       "last_seen_ms": {"name": "Node zuletzt sichtbar"},
@@ -223,6 +225,7 @@
       "lqi": {"name": "Node Link Quality Indicator (LQI)"}
     },
     "binary_sensor": {
+      "data_reliable": {"name": "Messwerte zuverlässig", "state": {"on": "OK", "off": "NOK"}},
       "available": {"name": "Node Status",
                     "state": {
                       "on": "verbunden",

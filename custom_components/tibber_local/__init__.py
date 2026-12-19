@@ -58,6 +58,7 @@ from .const import (
     METRICS_KEY,
     INTERNAL,
     INTERNAL_UPDATING,
+    GUARD_KEY,
     NODE_METRICS_CLASSIC,
     NODE_METRIC_PREFIX,
     NODE_METRIC_MAP_CLASSIC,
@@ -641,6 +642,14 @@ class TibberLocalDataUpdateCoordinator(DataUpdateCoordinator):
 
     def get_sensor_value(self, tag:SensorTag):
         if tag is None:
+            return None
+
+        # LOCAL PATCH - plausibility guard diagnostics
+        if tag.section == GUARD_KEY:
+            if tag.key == "guard_rejected_packages":
+                return self.bridge._guard_total_rejects
+            if tag.key == "guard_last_reason":
+                return self.bridge._guard_last_reason
             return None
 
         if tag.section == NODES_KEY:
