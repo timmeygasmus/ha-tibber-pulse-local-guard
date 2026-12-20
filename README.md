@@ -8,6 +8,17 @@ Fork of [marq24/ha-tibber-pulse-local](https://github.com/marq24/ha-tibber-pulse
 > - **New entities**: binary sensor `data_reliable` (OK/NOK, never unavailable - e.g. for a zero-export controller), diagnostic sensors `guard_rejected_packages` and `guard_last_reason`.
 > - Version scheme: upstream version + `.N` (e.g. `2026.12.7.3`).
 
+### Modifications and license
+
+This fork is distributed under the [Apache License 2.0](LICENSE), the same license as the upstream project. Copyright of the original work: 2023 Matthias Marquardt (marq24). Modifications: Copyright 2026 timmeygasmus, also licensed under the Apache License 2.0.
+
+Files modified compared to upstream [marq24/ha-tibber-pulse-local](https://github.com/marq24/ha-tibber-pulse-local) (in code, changes are marked `# LOCAL PATCH`; see the git history for details):
+
+- `custom_components/tibber_local/__init__.py`, `binary_sensor.py`, `const.py`, `sensor.py`, `tibber_client.py`: plausibility guard and new entities
+- `custom_components/tibber_local/translations/de.json`, `en.json`: names for the new entities
+- `custom_components/tibber_local/manifest.json`, `hacs.json`: name, codeowners, URLs and version of this fork
+- `README.md`: this fork notice
+
 If you like to access the data of your Tibber Pulse IR directly (instead of the detour through the cloud), then there is a simple approach to read the data directly from the Tibber Pulse Bridge. There are alternative solutions via an additional MQTT - but why should the data go through such a proxy if it can be read directly.
 
 This integration will work __only__ with the __IR__ Version of the Tibber Pulse. There are other versions: P1, HAN or KM (sold in countries like Sweden, Norway or the Netherlands) that __are not compatible__ with this integration. If you are not sure what Tibber Pulse version you have, just check if you have an additional 'Bridge' device – which is basically an additional thing that you have to plug into a power outlet (see the picture below).
