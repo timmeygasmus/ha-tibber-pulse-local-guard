@@ -1,13 +1,13 @@
 {
   "domain": "tibber_local",
-  "name": "Tibber Pulse Local (push)",
-  "codeowners": ["@marq24"],
+  "name": "Tibber Local Guard",
+  "codeowners": ["@timmeygasmus"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "http://192.168.178.175:3000/tim/tibber_local_enhanced/src/branch/main/README.md",
+  "documentation": "https://github.com/timmeygasmus/ha-tibber-pulse-local-guard",
   "integration_type": "device",
   "iot_class": "local_push",
-  "issue_tracker": "http://192.168.178.175:3000/tim/tibber_local_enhanced/issues",
+  "issue_tracker": "https://github.com/timmeygasmus/ha-tibber-pulse-local-guard/issues",
   "requirements": ["smllib>=1.7"],
-  "version": "2026.12.7.1"
+  "version": "2026.12.7.2"
 }
