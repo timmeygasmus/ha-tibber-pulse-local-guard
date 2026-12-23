@@ -174,7 +174,7 @@
       "hub_meter_corrupt_reading_count_recv": {"name": "Counter: Hub corrupted readings received"},
       "hub_compression_error_readings_count": {"name": "Counter: Hub compression errors"},
       "guard_rejected_packages": {"name": "Discarded packages"},
-      "guard_last_reason": {"name": "Last discard reason", "state": {"none": "None", "decrease": "Meter total decreased", "missing": "Meter total missing", "jump": "Implausible jump", "zero_at_start": "Zero at startup"}},
+      "guard_last_reason": {"name": "Last discard reason", "state": {"none": "None", "decrease": "Meter total decreased", "missing": "Meter total missing", "jump": "Implausible jump", "zero_at_start": "Zero at startup", "scaler": "Scaler changed"}},
 
       "battery_estimated": {"name": "Node Battery level (estimated)"},
       "last_seen_ms": {"name": "Node last seen"},

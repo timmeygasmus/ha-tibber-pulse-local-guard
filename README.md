@@ -4,9 +4,10 @@ Fork of [marq24/ha-tibber-pulse-local](https://github.com/marq24/ha-tibber-pulse
 
 > [!NOTE]
 > **Tibber Local Guard** - this is a fork of [marq24/ha-tibber-pulse-local](https://github.com/marq24/ha-tibber-pulse-local) with local changes (all code marked `# LOCAL PATCH`):
-> - **Plausibility guard** for SML and plaintext packages: each package is checked on the import total (OBIS 1.8.0). It is discarded completely (the last valid values stay) if 1.8.0 is missing, decreased, jumps implausibly (> 50 kW avg + 50 Wh) or is 0 at startup. Self-heal: after 900 s of consistent rejected values they become the new baseline (meter swap). Mode 10 (ambient JSON) is not guarded, since its `kwh` is a delta, not a meter total.
+> - **Plausibility guard** for SML and plaintext packages: each package is checked on the import total (OBIS 1.8.0). It is discarded completely (the last valid values stay) if 1.8.0 is missing, decreased, jumps implausibly (> 50 kW avg + 50 Wh) or is 0 at startup. It is also discarded if the scaler (decimal exponent) of any numeric OBIS value differs from the one that value normally has (learned from the first 5 packages after a start), e.g. a power of 104.11 W arriving as 10411 W. Self-heal: after 900 s of consistent rejected values they become the new baseline (meter swap); a changed scaler that keeps coming back is accepted after about 8 minutes. Mode 10 (ambient JSON) is not guarded, since its `kwh` is a delta, not a meter total.
 > - **New entities**: binary sensor `data_reliable` (OK/NOK, e.g. for a zero-export controller; once the integration is loaded it is always `on` or `off`. While Home Assistant is still retrying the setup, e.g. because the bridge is unreachable at startup, it is not `off` but unavailable or missing - so treat everything except `on` as not reliable), diagnostic sensors `guard_rejected_packages` and `guard_last_reason`.
-> - Version scheme: upstream version + `.N` (e.g. `2026.12.8.1`).
+> - **Logs contain your meter ID**: the raw payload of a discarded package is written to the Home Assistant log (at most once per minute, marked `RAW PAYLOAD`). Remove these lines before you post a log anywhere public.
+> - Version scheme: upstream version + `.N` (e.g. `2026.12.8.2`).
 
 ### Modifications and license
 
@@ -18,6 +19,9 @@ Files modified compared to upstream [marq24/ha-tibber-pulse-local](https://githu
 - `custom_components/tibber_local/translations/de.json`, `en.json`: names for the new entities
 - `custom_components/tibber_local/manifest.json`, `hacs.json`: name, codeowners, URLs and version of this fork
 - `README.md`: this fork notice
+- `.github/ISSUE_TEMPLATE/1-report-an-issue.yaml`: note about the meter ID in logs
+
+Added: `tests/test_guard.py`
 
 If you like to access the data of your Tibber Pulse IR directly (instead of the detour through the cloud), then there is a simple approach to read the data directly from the Tibber Pulse Bridge. There are alternative solutions via an additional MQTT - but why should the data go through such a proxy if it can be read directly.
 

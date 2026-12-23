@@ -43,5 +43,6 @@ body:
     id: logs
     attributes:
       label: Add your DEBUG log output
+      description: "**Privacy:** raw payloads in the log contain the ID of your electricity meter. Remove these lines (e.g. everything marked `RAW PAYLOAD`) before you post the log here."
       placeholder: "Please copy and paste any relevant **DEBUG LOG** output. This will be automatically formatted into code, so no need for backticks."
       render: shell

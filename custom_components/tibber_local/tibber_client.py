@@ -60,6 +60,16 @@ GUARD_SLACK_WH: Final = 50                  # tolerance for rounding/jitter
 # themselves (steadily increasing, plausible rate) do they become the new baseline (meter replaced/reset).
 # Corrupted packages come in bursts of < 1 min, so they never qualify.
 GUARD_REBASE_AFTER_S: Final = 900
+# scaler check: every numeric OBIS value has a (practically constant) scaler. If it suddenly differs, the value is wrong by
+# a power of ten, while 1.8.0 can still be fine. Known scalers are learned per OBIS code from accepted packages only.
+GUARD_SCALER_LEARN_COUNT: Final = 5         # a first scaler counts as known after this many accepted packages in a row
+# self-heal: a new scaler is accepted once it was seen in this many separate episodes. Rejects within GUARD_SCALER_EPISODE_S
+# of the last counted one belong to the same episode, so a burst of corrupted packages (< 1 min) only counts once. Covers
+# lasting changes (accepted after 4 * 120 s) and meters that regularly switch - these end up with several known scalers.
+GUARD_SCALER_EPISODES: Final = 5
+GUARD_SCALER_EPISODE_S: Final = 120
+GUARD_SCALER_FORGET_S: Final = 3600         # start counting again if the new scaler did not show up for this long
+GUARD_RAW_LOG_INTERVAL_S: Final = 60        # log the raw payload of discarded packages at most this often
 # LOCAL PATCH - 'data_reliable' OK/NOK sensor (e.g. for a zero-export controller)
 GUARD_OK_HOLD_S: Final = 30     # NOK for this long after the last discarded package (hysteresis)
 GUARD_OK_STALE_S: Final = 15    # NOK if no valid package was accepted for this long
@@ -293,6 +303,10 @@ class TibberLocalBridge:
         self._guard_cand_first_ts: float = 0
         self._guard_cand_last_ts: float = 0
         self._guard_last_reject_ts: float = 0
+        self._guard_last_raw_log_ts: float = 0
+        self._guard_scalers: dict[str, set] = {}            # obis -> known scalers
+        self._guard_scaler_learning: dict[str, tuple] = {}  # obis -> (scaler, accepted packages in a row)
+        self._guard_scaler_cand: dict[tuple, dict] = {}     # (obis, new scaler) -> {episodes, episode_ts, last_ts}
 
         self._fallback_usage_counter = 0
         self._use_fallback_by_default = False
@@ -575,6 +589,64 @@ class TibberLocalBridge:
         elapsed = max(to_ts - from_ts, 1.0)
         return to_wh - from_wh <= GUARD_MAX_POWER_W * elapsed / 3600 + GUARD_SLACK_WH
 
+    @staticmethod
+    def _guard_numeric_scalers(values: dict) -> dict:
+        # text entries (e.g. the meter id) are ignored - some devices send them with, some without a scaler
+        return {obis: getattr(entry, "scaler", None) for obis, entry in values.items()
+                if isinstance(getattr(entry, "value", None), Number)}
+
+    def _guard_check_scalers(self, new_values: dict, now: float) -> tuple[list[str], list[tuple]]:
+        """Compares the scalers with the known ones (OBIS codes without a known scaler are never a problem).
+        Returns (descriptions of the unexpected scalers, [(obis, scaler)] that came back often enough to be accepted)."""
+        unexpected = []
+        recovered = []
+        for obis, scaler in self._guard_numeric_scalers(new_values).items():
+            known = self._guard_scalers.get(obis)
+            if known is None or scaler in known:
+                continue
+            cand = self._guard_scaler_cand.get((obis, scaler))
+            if cand is None or now - cand["last_ts"] > GUARD_SCALER_FORGET_S:
+                cand = {"episodes": 1, "episode_ts": now}
+                self._guard_scaler_cand[(obis, scaler)] = cand
+            elif now - cand["episode_ts"] >= GUARD_SCALER_EPISODE_S:
+                cand["episodes"] += 1
+                cand["episode_ts"] = now
+            cand["last_ts"] = now
+
+            if cand["episodes"] >= GUARD_SCALER_EPISODES:
+                recovered.append((obis, scaler))
+            else:
+                known_txt = "/".join(str(a_scaler) for a_scaler in sorted(known, key=str))
+                unexpected.append(f"{obis} value: {new_values[obis].value} scaler: {known_txt} -> {scaler}")
+        return unexpected, recovered
+
+    def _guard_learn_scalers(self, new_values: dict, recovered: list[tuple]) -> None:
+        """Only to be called for accepted packages."""
+        for obis, scaler in recovered:
+            _LOGGER.warning(f"plausibility guard v3: scaler {scaler} of {obis} keeps coming back - accepting it from now on "
+                            f"(so far: {self._guard_scalers[obis]})")
+            self._guard_scalers[obis].add(scaler)
+            self._guard_scaler_cand.pop((obis, scaler), None)
+
+        for obis, scaler in self._guard_numeric_scalers(new_values).items():
+            if obis in self._guard_scalers:
+                continue
+            last_scaler, count = self._guard_scaler_learning.get(obis, (scaler, 0))
+            count = count + 1 if last_scaler == scaler else 1
+            if count >= GUARD_SCALER_LEARN_COUNT:
+                self._guard_scalers[obis] = {scaler}
+                self._guard_scaler_learning.pop(obis, None)
+            else:
+                self._guard_scaler_learning[obis] = (scaler, count)
+
+    def _guard_log_raw(self, raw: bytes | str | None) -> None:
+        now = time_module.time()
+        if raw is None or now - self._guard_last_raw_log_ts < GUARD_RAW_LOG_INTERVAL_S:
+            return
+        self._guard_last_raw_log_ts = now
+        _LOGGER.warning(f"plausibility guard v3: RAW PAYLOAD of the discarded package - contains your METER ID, remove this "
+                        f"line before posting the log: {raw.hex() if isinstance(raw, (bytes, bytearray)) else repr(raw)}")
+
     def _guard_accept(self, new_values: dict) -> bool:
         """Decides whether 'new_values' may become the current OBIS data (False = package looks corrupted and is discarded).
         Only updates the guard state - the caller (_finalize_sml_list) takes over the values."""
@@ -599,6 +671,16 @@ class TibberLocalBridge:
             reason = f"import total jumped {last_wh} Wh -> {new_wh} Wh within {max(now - self._guard_last_accept_ts, 1.0):.0f}s"
             category = "jump"
 
+        # always evaluated, so that the scaler can recover in parallel to a new 1.8.0 baseline (meter replaced)
+        unexpected_scalers, recovered_scalers = self._guard_check_scalers(new_values, now)
+        if unexpected_scalers:
+            scaler_reason = f"unexpected scaler [{', '.join(unexpected_scalers)}]"
+            if reason is None:
+                reason = scaler_reason
+                category = "scaler"
+            else:
+                reason = f"{reason}, {scaler_reason}"
+
         if reason is not None:
             self._guard_consecutive_rejects += 1
             self._guard_total_rejects += 1
@@ -616,6 +698,7 @@ class TibberLocalBridge:
                     self._guard_cand_last_ts = now
 
             rebase = (category in ("decrease", "jump")
+                      and not unexpected_scalers
                       and self._guard_cand_wh == new_wh
                       and now - self._guard_cand_first_ts >= GUARD_REBASE_AFTER_S)
             if not rebase:
@@ -631,6 +714,7 @@ class TibberLocalBridge:
             self._guard_last_accept_ts = now
         self._guard_consecutive_rejects = 0
         self._guard_cand_wh = None
+        self._guard_learn_scalers(new_values, recovered_scalers)
         return True
 
     def guard_status(self, stale_s: float = GUARD_OK_STALE_S, hold_s: float = GUARD_OK_HOLD_S) -> tuple[bool, str]:
@@ -720,14 +804,16 @@ class TibberLocalBridge:
 
         return False
 
-    async def _finalize_sml_list(self, a_sml_list:list[SmlListEntry], guard: bool = True) -> bool:
+    async def _finalize_sml_list(self, a_sml_list:list[SmlListEntry], guard: bool = True, raw: bytes | str | None = None) -> bool:
         """LOCAL PATCH - returns False if the package was discarded by the plausibility guard.
-        'guard' defaults to True, so that any (future) read path is guarded unless it explicitly opts out."""
+        'guard' defaults to True, so that any (future) read path is guarded unless it explicitly opts out.
+        'raw' is the payload the list was read from - only used to log it when the package is discarded."""
         if len(a_sml_list) > 0:
             async with self._DATA_TRACKER_lock:
                 # LOCAL PATCH - check + takeover under the same lock, so that two packages can never interleave
                 # (otherwise an older package could be taken over after a newer one -> import total steps backwards)
                 if guard and not self._guard_accept({entry.obis: entry for entry in a_sml_list}):
+                    self._guard_log_raw(raw)
                     return False
                 self._obis_values = {}
                 new_ts = time_module.time()
@@ -819,7 +905,7 @@ class TibberLocalBridge:
                         _LOGGER.info(f"mode_99_read_plaintext(): {type(e).__name__} - {e}")
 
             # LOCAL PATCH - only take over the package if it passes the plausibility guard
-            if not await self._finalize_sml_list(temp_obis_values):
+            if not await self._finalize_sml_list(temp_obis_values, raw=plaintext):
                 await self._check_for_retry_read(mode=MODE_99_PLAINTEXT, retry_count=retry_count)
 
         except Exception as exc:
@@ -915,7 +1001,7 @@ class TibberLocalBridge:
                 # if we have a list of SML entries, we can process them
                 if sml_list is not None:
                     # LOCAL PATCH - only take over the package if it passes the plausibility guard
-                    if not await self._finalize_sml_list(sml_list):
+                    if not await self._finalize_sml_list(sml_list, raw=payload):
                         await self._check_for_retry_read(mode=MODE_3_SML_1_04, retry_count=retry_count)
 
         except (CrcError, BaseException) as exc:

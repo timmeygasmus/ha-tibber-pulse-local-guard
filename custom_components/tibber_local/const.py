@@ -72,7 +72,7 @@ OBIS_DATA_KEY: Final = "obis_data"
 METRICS_KEY: Final = "metrics"
 # LOCAL PATCH - plausibility guard diagnostics
 GUARD_KEY: Final = "guard"
-GUARD_REASONS: Final = ["none", "decrease", "missing", "jump", "zero_at_start"]
+GUARD_REASONS: Final = ["none", "decrease", "missing", "jump", "zero_at_start", "scaler"]
 NODES_KEY: Final = "nodes"
 INTERNAL: Final = "internal"
 INTERNAL_UPDATING: Final = "updating"
