@@ -128,7 +128,9 @@ class TibberLocalDataReliableBinarySensor(TibberLocalBinarySensor):
 
     @property
     def available(self) -> bool:
-        # never 'unavailable': if the integration has problems the signal must be a clear 'off' (fail-safe)
+        # once loaded never 'unavailable': if the integration has problems the signal must be a clear 'off' (fail-safe)
+        # [this does not cover a setup that is still being retried (bridge unreachable at HA start): then this entity
+        # does not exist yet - consumers must treat everything except 'on' as not reliable]
         return True
 
     @property
