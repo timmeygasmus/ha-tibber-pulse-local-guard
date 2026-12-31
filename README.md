@@ -7,7 +7,7 @@ Fork of [marq24/ha-tibber-pulse-local](https://github.com/marq24/ha-tibber-pulse
 > - **Plausibility guard** for SML and plaintext packages: each package is checked on the import total (OBIS 1.8.0). It is discarded completely (the last valid values stay) if 1.8.0 is missing, decreased, jumps implausibly (> 50 kW avg + 50 Wh) or is 0 at startup. It is also discarded if the scaler (decimal exponent) of any numeric OBIS value differs from the one that value normally has (learned from the first 5 packages after a start), e.g. a power of 104.11 W arriving as 10411 W. Self-heal: after 900 s of consistent rejected values they become the new baseline (meter swap); a changed scaler that keeps coming back is accepted after about 8 minutes. Mode 10 (ambient JSON) is not guarded, since its `kwh` is a delta, not a meter total.
 > - **New entities**: binary sensor `data_reliable` (OK/NOK, e.g. for a zero-export controller; once the integration is loaded it is always `on` or `off`. While Home Assistant is still retrying the setup, e.g. because the bridge is unreachable at startup, it is not `off` but unavailable or missing - so treat everything except `on` as not reliable), diagnostic sensors `guard_rejected_packages` and `guard_last_reason`.
 > - **Logs contain your meter ID**: the raw payload of a discarded package is written to the Home Assistant log (at most once per minute, marked `RAW PAYLOAD`). Remove these lines before you post a log anywhere public.
-> - Version scheme: upstream version + `.N` (e.g. `2026.12.8.2`).
+> - Version scheme: upstream version + `.N` (e.g. `2027.1.0.1`).
 
 ### Modifications and license
 
